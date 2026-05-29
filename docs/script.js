@@ -13,6 +13,7 @@ const state = {
   frames: 0,
   score: 0,
   lastTime: 0,
+  gameOverTime: 0,
 };
 
 const game = {
@@ -21,8 +22,12 @@ const game = {
   floorY: 0,
   obstacles: [],
   speed: 240,
+  baseSpeed: 240,
+  maxSpeed: 520,
+  acceleration: 24,
   jumpPower: -520,
   gravity: 1900,
+  lives: 1,
 };
 
 function resizeCanvas() {
@@ -54,6 +59,7 @@ function resetGame() {
   state.score = 0;
   state.lastTime = performance.now();
   game.cameraX = 0;
+  game.speed = game.baseSpeed;
   game.obstacles = [];
 
   const height = canvas.height / (window.devicePixelRatio || 1);
@@ -64,8 +70,8 @@ function resetGame() {
 
   const gapStart = 750;
   game.obstacles.push({ x: gapStart, y: game.floorY - 40, w: 40, h: 40 });
-  game.obstacles.push({ x: gapStart + 240, y: game.floorY - 48, w: 48, h: 48 });
-  game.obstacles.push({ x: gapStart + 540, y: game.floorY - 36, w: 36, h: 36 });
+  game.obstacles.push({ x: gapStart + 260, y: game.floorY - 48, w: 48, h: 48 });
+  game.obstacles.push({ x: gapStart + 580, y: game.floorY - 36, w: 36, h: 36 });
 }
 
 function showMenu() {
@@ -176,6 +182,7 @@ function updateGame(dt) {
     game.player.onGround = true;
   }
 
+  game.speed = Math.min(game.maxSpeed, game.speed + game.acceleration * dt);
   game.cameraX += game.speed * dt;
   state.score = Math.max(state.score, Math.floor(game.cameraX / 10));
 
@@ -202,11 +209,13 @@ function updateGame(dt) {
 }
 
 function endRun() {
+  if (state.mode !== 'playing') return;
   const score = state.score;
   saveHighScore(score);
   state.lastRun = `${score}m`;
   bestRunLabel.textContent = state.lastRun;
-  showMenu();
+  state.mode = 'gameover';
+  state.gameOverTime = performance.now();
 }
 
 function drawMenuBackground() {
@@ -268,28 +277,60 @@ function drawGameFrame() {
   }
 
   ctx.fillStyle = '#ffffff';
-  ctx.font = '600 20px Inter, sans-serif';
-  ctx.fillText(`Distance: ${state.score}m`, 22, 34);
-  ctx.fillStyle = 'rgba(255,255,255,0.08)';
-  ctx.fillRect(22, 42, 140, 6);
+  ctx.font = '600 16px Inter, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(`LIVES: ${game.lives}`, 22, 34);
+  ctx.fillText(`SCORE: ${state.score}m`, 22, 58);
+
+  ctx.textAlign = 'right';
+  ctx.fillText(`BEST: ${state.highScore}m`, width - 22, 34);
+  ctx.fillText(`SPEED: ${Math.round(game.speed)} px/s`, width - 22, 58);
+  ctx.textAlign = 'left';
+
+  const progressWidth = Math.min(width - 44, state.score * 1.8);
+  ctx.fillStyle = 'rgba(255,255,255,0.1)';
+  ctx.fillRect(22, 66, width - 44, 10);
   ctx.fillStyle = '#66d7ff';
-  ctx.fillRect(22, 42, Math.min(140, state.score / 4), 6);
+  ctx.fillRect(22, 66, progressWidth, 10);
 
   ctx.fillStyle = '#ffffff';
   ctx.font = '500 16px Inter, sans-serif';
   ctx.fillText('Tap/click or press Space to jump', 22, height - 24);
+
+  if (state.mode === 'gameover') {
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 42px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Game Over', width / 2, height * 0.42);
+    ctx.font = '600 24px Inter, sans-serif';
+    ctx.fillText(`Distance: ${state.score}m`, width / 2, height * 0.52);
+    ctx.font = '500 16px Inter, sans-serif';
+    ctx.fillText('Returning to menu...', width / 2, height * 0.6);
+    ctx.textAlign = 'left';
+  }
 }
 
 function gameLoop(timestamp) {
-  if (state.mode !== 'playing') return;
   const dt = Math.min(1 / 30, (timestamp - state.lastTime) / 1000);
   state.lastTime = timestamp;
   state.frames += 1;
-  updateGame(dt);
+
   if (state.mode === 'playing') {
-    drawGameFrame();
-    requestAnimationFrame(gameLoop);
+    updateGame(dt);
   }
+
+  drawGameFrame();
+
+  if (state.mode === 'gameover') {
+    if (timestamp - state.gameOverTime >= 700) {
+      showMenu();
+      return;
+    }
+  }
+
+  requestAnimationFrame(gameLoop);
 }
 
 function handleJumpTrigger() {
