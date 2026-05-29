@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Brainrot Dash</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="menu-screen" class="overlay">
+    <div class="menu-card">
+      <h1>Brainrot Dash</h1>
+      <p class="subtitle">Fast jump timing, simple controls, addictive rhythm flow.</p>
+      <div class="menu-row">
+        <button id="play-button" class="primary-button">Play</button>
+        <button id="settings-button" class="secondary-button">Settings</button>
+      </div>
+      <div class="stats-card">
+        <div>
+          <span class="stat-label">High Score</span>
+          <span id="high-score">0</span>
+        </div>
+        <div>
+          <span class="stat-label">Best Run</span>
+          <span id="best-run">—</span>
+        </div>
+      </div>
+      <p class="hint">Press <strong>Space</strong> or click Play to begin.</p>
+    </div>
+  </div>
+
+  <canvas id="game-canvas"></canvas>
+
+  <script src="script.js" defer></script>
+</body>
+</html>
