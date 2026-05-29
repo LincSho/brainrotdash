@@ -17,18 +17,27 @@ const state = {
 };
 
 const game = {
-  player: { x: 130, y: 0, w: 32, h: 32, vy: 0, onGround: false },
+  player: { x: 130, y: 0, w: 32, h: 32, vy: 0, onGround: false, onPlatform: null },
   cameraX: 0,
   floorY: 0,
   obstacles: [],
-  speed: 240,
-  baseSpeed: 240,
-  maxSpeed: 520,
-  acceleration: 24,
+  speed: 320,
+  baseSpeed: 320,
   jumpPower: -520,
   gravity: 1900,
   lives: 1,
+  screenShake: 0,
+  particles: [],
 };
+
+const levelSegments = [
+  { obstacles: [{ type: 'spike', offset: 0, size: 40 }] },
+  { obstacles: [{ type: 'spike', offset: 0, size: 40 }, { type: 'spike', offset: 200, size: 40 }] },
+  { obstacles: [{ type: 'spike', offset: 0, size: 36 }, { type: 'spike', offset: 180, size: 48 }, { type: 'spike', offset: 360, size: 40 }] },
+  { obstacles: [{ type: 'platform', offset: 120, width: 100, height: 20 }] },
+  { obstacles: [{ type: 'spike', offset: 80, size: 40 }] },
+  { obstacles: [{ type: 'spike', offset: 0, size: 44 }, { type: 'gap', offset: 200, width: 80 }] },
+];
 
 function resizeCanvas() {
   const dpr = window.devicePixelRatio || 1;
@@ -61,17 +70,36 @@ function resetGame() {
   game.cameraX = 0;
   game.speed = game.baseSpeed;
   game.obstacles = [];
+  game.particles = [];
+  game.screenShake = 0;
 
   const height = canvas.height / (window.devicePixelRatio || 1);
   game.floorY = height * 0.72;
   game.player.y = game.floorY - game.player.h;
   game.player.vy = 0;
   game.player.onGround = true;
+  game.player.onPlatform = null;
 
-  const gapStart = 750;
-  game.obstacles.push({ x: gapStart, y: game.floorY - 40, w: 40, h: 40 });
-  game.obstacles.push({ x: gapStart + 260, y: game.floorY - 48, w: 48, h: 48 });
-  game.obstacles.push({ x: gapStart + 580, y: game.floorY - 36, w: 36, h: 36 });
+  let nextSegmentX = 800;
+  for (let i = 0; i < 12; i += 1) {
+    const segment = levelSegments[Math.floor(Math.random() * levelSegments.length)];
+    for (const obstacleTemplate of segment.obstacles) {
+      const x = nextSegmentX + obstacleTemplate.offset;
+      const baseY = game.floorY;
+      if (obstacleTemplate.type === 'spike') {
+        const size = obstacleTemplate.size || 40;
+        game.obstacles.push({ type: 'spike', x, y: baseY - size, w: size, h: size });
+      } else if (obstacleTemplate.type === 'gap') {
+        const width = obstacleTemplate.width || 80;
+        game.obstacles.push({ type: 'gap', x, y: baseY, w: width, h: 100 });
+      } else if (obstacleTemplate.type === 'platform') {
+        const width = obstacleTemplate.width || 100;
+        const height = obstacleTemplate.height || 20;
+        game.obstacles.push({ type: 'platform', x, y: baseY - height - 10, w: width, h: height });
+      }
+    }
+    nextSegmentX += 420;
+  }
 }
 
 function showMenu() {
@@ -180,11 +208,19 @@ function updateGame(dt) {
     game.player.y = game.floorY - game.player.h;
     game.player.vy = 0;
     game.player.onGround = true;
+    game.player.onPlatform = null;
   }
 
-  game.speed = Math.min(game.maxSpeed, game.speed + game.acceleration * dt);
   game.cameraX += game.speed * dt;
   state.score = Math.max(state.score, Math.floor(game.cameraX / 10));
+
+  game.screenShake = Math.max(0, game.screenShake - dt * 20);
+  updateParticles(dt);
+
+  if (game.player.y > game.floorY + 100) {
+    endRun();
+    return;
+  }
 
   const playerRect = {
     x: game.player.x,
@@ -193,18 +229,66 @@ function updateGame(dt) {
     h: game.player.h,
   };
 
-  for (const obstacle of game.obstacles) {
-    const obstacleTriangle = {
-      x: obstacle.x - game.cameraX + 120,
-      y: obstacle.y,
-      w: obstacle.w,
-      h: obstacle.h,
-    };
+  let platformFound = false;
 
-    if (rectTriangleIntersect(playerRect, obstacleTriangle)) {
-      endRun();
-      return;
+  for (const obstacle of game.obstacles) {
+    if (obstacle.type === 'gap') {
+      const gapScreenX = obstacle.x - game.cameraX + 120;
+      if (gapScreenX + obstacle.w > 100 && gapScreenX < 160) {
+        if (playerRect.y + playerRect.h >= game.floorY - 10) {
+          endRun();
+          return;
+        }
+      }
+    } else if (obstacle.type === 'spike') {
+      const obstacleTriangle = {
+        x: obstacle.x - game.cameraX + 120,
+        y: obstacle.y,
+        w: obstacle.w,
+        h: obstacle.h,
+      };
+      if (rectTriangleIntersect(playerRect, obstacleTriangle)) {
+        endRun();
+        return;
+      }
+    } else if (obstacle.type === 'platform') {
+      const platformScreenX = obstacle.x - game.cameraX + 120;
+      const platformRect = {
+        x: platformScreenX,
+        y: obstacle.y,
+        w: obstacle.w,
+        h: obstacle.h,
+      };
+
+      const rectsIntersect = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+
+      if (rectsIntersect(playerRect, platformRect)) {
+        const playerBottom = playerRect.y + playerRect.h;
+        const playerCenterX = playerRect.x + playerRect.w * 0.5;
+        const platformTop = platformRect.y;
+        const platformLeft = platformRect.x;
+        const platformRight = platformRect.x + platformRect.w;
+
+        const isAbove = playerBottom <= platformTop + 15;
+        const isCentered = playerCenterX >= platformLeft && playerCenterX <= platformRight;
+        const isFalling = game.player.vy >= 0;
+
+        if (isAbove && isFalling) {
+          game.player.y = platformTop - game.player.h;
+          game.player.vy = 0;
+          game.player.onGround = true;
+          game.player.onPlatform = obstacle;
+          platformFound = true;
+        } else if (game.player.onPlatform !== obstacle) {
+          endRun();
+          return;
+        }
+      }
     }
+  }
+
+  if (!platformFound && game.player.onPlatform !== null) {
+    game.player.onPlatform = null;
   }
 }
 
@@ -216,6 +300,40 @@ function endRun() {
   bestRunLabel.textContent = state.lastRun;
   state.mode = 'gameover';
   state.gameOverTime = performance.now();
+  game.screenShake = 12;
+  spawnParticles(game.player.x + 16, game.player.y + 16, 12, '#ff6f5e');
+}
+
+function spawnParticles(x, y, count, color) {
+  for (let i = 0; i < count; i += 1) {
+    const angle = (Math.PI * 2 * i) / count;
+    const vx = Math.cos(angle) * (120 + Math.random() * 80);
+    const vy = Math.sin(angle) * (120 + Math.random() * 80) - 100;
+    game.particles.push({
+      x,
+      y,
+      vx,
+      vy,
+      life: 0.6,
+      maxLife: 0.6,
+      color,
+    });
+  }
+}
+
+function updateParticles(dt) {
+  for (let i = game.particles.length - 1; i >= 0; i -= 1) {
+    const p = game.particles[i];
+    p.life -= dt;
+    if (p.life <= 0) {
+      game.particles.splice(i, 1);
+      continue;
+    }
+    p.vx *= 0.98;
+    p.vy += 600 * dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+  }
 }
 
 function drawMenuBackground() {
@@ -235,22 +353,26 @@ function drawGameFrame() {
   const width = canvas.width / (window.devicePixelRatio || 1);
   const height = canvas.height / (window.devicePixelRatio || 1);
 
+  const shakeX = (Math.random() - 0.5) * game.screenShake;
+  const shakeY = (Math.random() - 0.5) * game.screenShake;
+  ctx.setTransform(1, 0, 0, 1, shakeX, shakeY);
+
   ctx.fillStyle = '#071622';
-  ctx.fillRect(0, 0, width, height);
+  ctx.fillRect(-shakeX, -shakeY, width, height);
 
   ctx.fillStyle = '#122843';
-  ctx.fillRect(0, 0, game.floorY + 1000, height);
+  ctx.fillRect(-shakeX, -shakeY, game.floorY + 1000, height);
 
   ctx.fillStyle = '#152f57';
   for (let layer = 0; layer < 3; layer += 1) {
     const offset = ((game.cameraX * (0.08 + layer * 0.05)) % width) * -1;
     const y = height * (0.18 + layer * 0.12);
-    ctx.fillRect(offset, y, width * 1.5, 18);
+    ctx.fillRect(offset - shakeX, y - shakeY, width * 1.5, 18);
   }
 
   const groundY = game.floorY;
   ctx.fillStyle = '#1a264a';
-  ctx.fillRect(0, groundY, width, height - groundY);
+  ctx.fillRect(-shakeX, groundY - shakeY, width, height - groundY);
 
   ctx.fillStyle = '#4bc7ff';
   ctx.fillRect(game.player.x, game.player.y, game.player.w, game.player.h);
@@ -258,23 +380,46 @@ function drawGameFrame() {
   for (const obstacle of game.obstacles) {
     const screenX = obstacle.x - game.cameraX + 120;
     if (screenX + obstacle.w < -100 || screenX > width + 100) continue;
-    const baseY = obstacle.y + obstacle.h;
-    ctx.fillStyle = '#ff6f5e';
-    ctx.beginPath();
-    ctx.moveTo(screenX, baseY);
-    ctx.lineTo(screenX + obstacle.w * 0.5, obstacle.y);
-    ctx.lineTo(screenX + obstacle.w, baseY);
-    ctx.closePath();
-    ctx.fill();
 
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.moveTo(screenX + 6, baseY - 6);
-    ctx.lineTo(screenX + obstacle.w * 0.5, obstacle.y + 12);
-    ctx.lineTo(screenX + obstacle.w - 6, baseY - 6);
-    ctx.closePath();
-    ctx.fill();
+    if (obstacle.type === 'spike') {
+      const baseY = obstacle.y + obstacle.h;
+      ctx.fillStyle = '#ff6f5e';
+      ctx.beginPath();
+      ctx.moveTo(screenX, baseY);
+      ctx.lineTo(screenX + obstacle.w * 0.5, obstacle.y);
+      ctx.lineTo(screenX + obstacle.w, baseY);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(screenX + 6, baseY - 6);
+      ctx.lineTo(screenX + obstacle.w * 0.5, obstacle.y + 12);
+      ctx.lineTo(screenX + obstacle.w - 6, baseY - 6);
+      ctx.closePath();
+      ctx.fill();
+    } else if (obstacle.type === 'gap') {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+      ctx.fillRect(screenX, obstacle.y - 20, obstacle.w, 120);
+      ctx.strokeStyle = '#ff6f5e';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(screenX, obstacle.y - 20, obstacle.w, 120);
+    } else if (obstacle.type === 'platform') {
+      ctx.fillStyle = '#66d7ff';
+      ctx.fillRect(screenX, obstacle.y, obstacle.w, obstacle.h);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(screenX + 4, obstacle.y + 4, obstacle.w - 8, obstacle.h - 8);
+    }
   }
+
+  for (const p of game.particles) {
+    const alpha = p.life / p.maxLife;
+    ctx.fillStyle = p.color.replace(')', `, ${alpha})`).replace('rgb', 'rgba');
+    const size = 4 + (1 - alpha) * 2;
+    ctx.fillRect(p.x - size / 2, p.y - size / 2, size, size);
+  }
+
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
 
   ctx.fillStyle = '#ffffff';
   ctx.font = '600 16px Inter, sans-serif';
